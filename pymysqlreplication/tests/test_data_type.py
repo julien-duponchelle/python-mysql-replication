@@ -978,6 +978,36 @@ class TestDataType(base.PyMySQLReplicationTestCase):
         if event.table_map[event.table_id].column_name_flag:
             self.assertEqual(event.rows[0]["values"]["b"], b"\xff\x01\x00\x00")
 
+    def test_fixed_length_binary(self):
+        self.stream.close()
+        self.stream = BinLogStreamReader(
+            self.database,
+            server_id=1024,
+            only_events=(WriteRowsEvent,),
+            ignore_decode_errors=True,
+        )
+        create_query = "CREATE TABLE test(id INT, b BINARY(4), v VARBINARY(4))"
+        insert_query = """INSERT INTO test VALUES
+            (1, UNHEX('ff010000'), UNHEX('ff01')),
+            (2, UNHEX('00000000'), UNHEX('0000')),
+            (3, UNHEX('ff010203'), UNHEX('ff010203')),
+            (4, NULL, NULL)"""
+        self.execute(create_query)
+        self.execute(insert_query)
+        self.execute("COMMIT")
+
+        event = self.stream.fetchone()
+        if event.table_map[event.table_id].column_name_flag:
+            values = [row["values"] for row in event.rows]
+            self.assertEqual(
+                [value["b"] for value in values],
+                [b"\xff\x01\x00\x00", b"\x00\x00\x00\x00", b"\xff\x01\x02\x03", None],
+            )
+            self.assertEqual(
+                [value["v"] for value in values],
+                [b"\xff\x01", b"\x00\x00", b"\xff\x01\x02\x03", None],
+            )
+
 
 class TestDataTypeVersion8(base.PyMySQLReplicationTestCase):
     def ignoredEvents(self):
