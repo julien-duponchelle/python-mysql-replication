@@ -779,6 +779,30 @@ class TestDataType(base.PyMySQLReplicationTestCase):
             }
             self.assertEqual(event.rows[0]["values"]["json_data"], expected_data)
 
+    def test_json_timestamp(self):
+        if self.isMariaDB():
+            self.skipTest("MariaDB stores JSON as text")
+        create_query = """CREATE TABLE test (
+            created_at TIMESTAMP NULL,
+            updated_at TIMESTAMP(6) NULL,
+            json_data JSON
+        )"""
+        insert_query = """INSERT INTO test (created_at, updated_at, json_data) VALUES (
+            '2023-09-24 18:54:12',
+            '2023-09-24 18:54:12.345678',
+            JSON_OBJECT('created_at', created_at, 'updated_at', updated_at)
+        )"""
+        event = self.create_and_insert_value(create_query, insert_query)
+        if not event.table_map[event.table_id].column_name_flag:
+            self.skipTest("binlog_row_metadata=FULL is not supported")
+        self.assertEqual(
+            event.rows[0]["values"]["json_data"],
+            {
+                b"created_at": datetime.datetime(2023, 9, 24, 18, 54, 12),
+                b"updated_at": datetime.datetime(2023, 9, 24, 18, 54, 12, 345678),
+            },
+        )
+
     def test_null(self):
         create_query = "CREATE TABLE test ( \
             test TINYINT NULL DEFAULT NULL, \

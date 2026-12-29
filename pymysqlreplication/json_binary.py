@@ -152,7 +152,12 @@ def parse_opaque(data: bytes):
         return decode_decimal(data)
     elif type_ in [FIELD_TYPE.TIME, FIELD_TYPE.TIME2]:
         return decode_time(data)
-    elif type_ in [FIELD_TYPE.DATE, FIELD_TYPE.DATETIME, FIELD_TYPE.DATETIME2]:
+    elif type_ in [
+        FIELD_TYPE.DATE,
+        FIELD_TYPE.DATETIME,
+        FIELD_TYPE.DATETIME2,
+        FIELD_TYPE.TIMESTAMP,
+    ]:
         return decode_datetime(data)
     else:
         return data.decode(errors="ignore")
