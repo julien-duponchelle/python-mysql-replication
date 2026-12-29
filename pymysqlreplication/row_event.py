@@ -399,6 +399,10 @@ class RowsEvent(BinLogEvent):
 
     def __read_string(self, size, column):
         string = self.packet.read_length_coded_pascal_string(size)
+        if column.type == FIELD_TYPE.STRING and column.character_set_name == "binary":
+            # The server writes BINARY(n) values to the binlog without their
+            # trailing zeros, so they have to be padded back to n bytes.
+            return string.ljust(column.max_length, b"\x00")
         origin_string = string
         decode_errors = "ignore" if self._ignore_decode_errors else "strict"
         if column.character_set_name is not None:

@@ -978,6 +978,41 @@ class TestDataType(base.PyMySQLReplicationTestCase):
         if event.table_map[event.table_id].column_name_flag:
             self.assertEqual(event.rows[0]["values"]["b"], b"\xff\x01\x00\x00")
 
+    def test_fixed_length_binary(self):
+        create_query = "CREATE TABLE test(id INT, b BINARY(4), v VARBINARY(4))"
+        insert_query = """INSERT INTO test VALUES
+            (1, UNHEX('ff010000'), UNHEX('ff01')),
+            (2, UNHEX('00000000'), UNHEX('0000')),
+            (3, UNHEX('ff010203'), UNHEX('ff010203')),
+            (4, NULL, NULL)"""
+        event = self.create_and_insert_value(create_query, insert_query)
+        if not event.table_map[event.table_id].column_name_flag:
+            self.skipTest("binlog_row_metadata=FULL is not supported")
+
+        values = [row["values"] for row in event.rows]
+        self.assertEqual(
+            [value["b"] for value in values],
+            [b"\xff\x01\x00\x00", b"\x00\x00\x00\x00", b"\xff\x01\x02\x03", None],
+        )
+        self.assertEqual(
+            [value["v"] for value in values],
+            [b"\xff\x01", b"\x00\x00", b"\xff\x01\x02\x03", None],
+        )
+
+        self.execute("UPDATE test SET b = UNHEX('0a000000') WHERE id = 1")
+        self.execute("DELETE FROM test WHERE id = 1")
+        self.execute("COMMIT")
+
+        rows = []
+        while len(rows) < 2:
+            event = self.stream.fetchone()
+            if isinstance(event, (UpdateRowsEvent, DeleteRowsEvent)):
+                rows.append(event.rows[0])
+        updated, deleted = rows
+        self.assertEqual(updated["before_values"]["b"], b"\xff\x01\x00\x00")
+        self.assertEqual(updated["after_values"]["b"], b"\x0a\x00\x00\x00")
+        self.assertEqual(deleted["values"]["b"], b"\x0a\x00\x00\x00")
+
 
 class TestDataTypeVersion8(base.PyMySQLReplicationTestCase):
     def ignoredEvents(self):
