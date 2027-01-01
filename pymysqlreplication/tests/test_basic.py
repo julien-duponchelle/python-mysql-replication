@@ -780,10 +780,7 @@ class TestBasicBinLogStreamReader(base.PyMySQLReplicationTestCase):
         self.assertIsInstance(event, FormatDescriptionEvent)
         self.assertIsInstance(event.binlog_version, tuple)
         self.assertIsInstance(event.mysql_version_str, str)
-        self.assertTrue(
-            event.mysql_version_str.startswith("5.")
-            or event.mysql_version_str.startswith("8.")
-        )  # Example check
+        self.assertEqual(event.mysql_version_str.split("-")[0], self.getMySQLVersion())
         self.assertIsInstance(event.common_header_len, int)
         self.assertIsInstance(event.post_header_len, tuple)
         self.assertIsInstance(event.mysql_version, tuple)
