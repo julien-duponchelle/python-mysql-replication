@@ -2158,7 +2158,8 @@ class TestJsonPartialUpdate(base.PyMySQLReplicationTestCase):
         self.execute("COMMIT")
         event = self.stream.fetchone()
         self.assertIsInstance(event, PartialUpdateRowsEvent)
-        diffs = event.rows[0]["after_values"]["doc"]
+        # MINIMAL row metadata can omit column names.
+        _, diffs = event.rows[0]["after_values"].values()
         self.assertEqual(
             [(d.op, d.path, d.value) for d in diffs],
             [
