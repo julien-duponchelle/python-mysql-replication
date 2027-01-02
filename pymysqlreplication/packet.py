@@ -1,5 +1,6 @@
 from pymysqlreplication import constants, event, row_event
 from pymysqlreplication.json_binary import parse_json, JsonDiff, JsonDiffOperation
+from pymysqlreplication.transaction_payload import TransactionPayloadEvent
 from pymysqlreplication.util.bytes import *
 from pymysqlreplication.constants import BINLOG
 
@@ -39,6 +40,7 @@ class BinLogPacketWrapper(object):
         constants.ROWS_QUERY_LOG_EVENT: event.RowsQueryLogEvent,
         constants.RAND_EVENT: event.RandEvent,
         constants.USER_VAR_EVENT: event.UserVarEvent,
+        constants.TRANSACTION_PAYLOAD_EVENT: TransactionPayloadEvent,
         # row_event
         constants.UPDATE_ROWS_EVENT_V1: row_event.UpdateRowsEvent,
         constants.WRITE_ROWS_EVENT_V1: row_event.WriteRowsEvent,
