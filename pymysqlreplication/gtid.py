@@ -371,7 +371,7 @@ class GtidSet(object):
             please convert it first to one of them
         """
         if isinstance(other, GtidSet):
-            return all(other_gtid in self.gtids for other_gtid in other.gtids)
+            return all(other_gtid in self for other_gtid in other.gtids)
         if isinstance(other, Gtid):
             return any(other in x for x in self.gtids)
         raise NotImplementedError

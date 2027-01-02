@@ -1179,6 +1179,26 @@ class TestGtidRepresentation(unittest.TestCase):
 
         self.assertEqual(str(myset), str(parsedset))
 
+    def test_gtidset_contains_gtidset(self):
+        gtid_set = GtidSet(
+            "57b70f4e-20d3-11e5-a393-4a63946f7eac:1-56,"
+            "4350f323-7565-4e59-8763-4b1b83a0ce0e:1-20"
+        )
+
+        self.assertIn(gtid_set, gtid_set)
+        self.assertIn(
+            GtidSet("57b70f4e-20d3-11e5-a393-4a63946f7eac:5-10"),
+            gtid_set,
+        )
+        self.assertNotIn(
+            GtidSet("57b70f4e-20d3-11e5-a393-4a63946f7eac:5-57"),
+            gtid_set,
+        )
+        self.assertNotIn(
+            GtidSet("deadbeef-20d3-11e5-a393-4a63946f7eac:5-10"),
+            gtid_set,
+        )
+
 
 class GtidTests(unittest.TestCase):
     def test_ordering(self):
