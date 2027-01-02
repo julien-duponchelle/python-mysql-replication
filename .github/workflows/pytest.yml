@@ -3,13 +3,10 @@ on:
   push:
   pull_request:
   workflow_dispatch:
-  schedule:
-    - cron: '17 21 * * 0'
 env:
   PYTEST_SKIP_OPTION: "not test_no_trailing_rotate_event and not test_end_log_pos"
 jobs:
   test:
-    if: github.event_name != 'schedule'
     strategy:
       fail-fast: false
       matrix:
@@ -73,10 +70,13 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        database: >-
-          ${{ fromJSON((github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
-              && '["mysql-9.7", "mariadb-11.8", "mariadb-12.3"]'
-              || '["mysql-8.4", "mariadb-11.4"]') }}
+        database:
+          - mysql-8.4
+          - mysql-9.7
+          - mariadb-10.11
+          - mariadb-11.4
+          - mariadb-11.8
+          - mariadb-12.3
     env:
       DATABASE: ${{ matrix.database }}
     steps:
@@ -96,7 +96,7 @@ jobs:
             mysql-*)   export MYSQL_8_0_PORT="$port"; db=mysql-8 ;;
             mariadb-*) export MARIADB_10_6_PORT="$port"; db=mariadb-10 ;;
           esac
-          python -m pytest pymysqlreplication/tests -k "$PYTEST_SKIP_OPTION" --db="$db"
+          python -m pytest -v pymysqlreplication/tests -k "$PYTEST_SKIP_OPTION" --db="$db"
       - name: Show database logs on failure
         if: failure()
         run: docker compose logs "$DATABASE"

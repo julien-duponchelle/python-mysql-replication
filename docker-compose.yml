@@ -85,6 +85,10 @@ services:
     <<: *mysql-lts
     image: mysql:9.7
 
+  mariadb-10.11:
+    <<: *mariadb-lts
+    image: mariadb:10.11
+
   mariadb-11.4:
     <<: *mariadb-lts
     image: mariadb:11.4
