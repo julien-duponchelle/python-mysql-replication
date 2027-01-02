@@ -3,10 +3,12 @@ import struct
 import datetime
 import decimal
 import zlib
+import uuid
 
 from pymysqlreplication.constants.STATUS_VAR_KEY import *
 from pymysqlreplication.exceptions import MalformedBinLogEvent, StatusVariableMismatch
 from pymysqlreplication.util.bytes import parse_decimal_from_bytes
+from pymysqlreplication.gtid import Gtid
 from pymysqlreplication.logger import logger
 from typing import Union, Optional
 import json
@@ -191,41 +193,41 @@ class GtidEvent(BinLogEvent):
 
 
 class PreviousGtidsEvent(BinLogEvent):
-    """
-    PreviousGtidEvent is contains the Gtids executed in the last binary log file.
-    Attributes:
-        n_sid: which size is the gtid_set
-        sid: 16bytes UUID as a binary
-        n_intervals: how many intervals are sent
-    Eg: [4c9e3dfc-9d25-11e9-8d2e-0242ac1cfd7e:1-100, 4c9e3dfc-9d25-11e9-8d2e-0242ac1cfd7e:1-10:20-30]
-    """
+    """GTIDs executed before the current binary log, in MySQL set syntax."""
 
     def __init__(self, from_packet, event_size, table_map, ctl_connection, **kwargs):
         super(PreviousGtidsEvent, self).__init__(
             from_packet, event_size, table_map, ctl_connection, **kwargs
         )
 
-        self._n_sid = self.packet.read_int64()
+        if event_size < 8:
+            raise MalformedBinLogEvent("Missing previous GTIDs SID count")
+        self._n_sid = self.packet.read_uint64()
         self._gtids = []
 
         for _ in range(self._n_sid):
-            sid = self.packet.read(16)
+            if event_size - self.packet.read_bytes < 24:
+                raise MalformedBinLogEvent("Missing SID or interval count")
+            sid = str(uuid.UUID(bytes=self.packet.read(16)))
             n_intervals = self.packet.read_uint64()
-            intervals = [
-                f"{self.packet.read_int64()}-{self.packet.read_uint64()}"
-                for _ in range(n_intervals)
-            ]
-            nibbles = binascii.hexlify(sid).decode("ascii")
-            gtid = (
-                f"{nibbles[:8]}-"
-                f"{nibbles[8:12]}-"
-                f"{nibbles[12:16]}-"
-                f"{nibbles[16:20]}-"
-                f"{nibbles[20:]}-"
-                f":{intervals}"
-            )
-            self._gtids.append(gtid)
+            if not 0 < n_intervals <= (event_size - self.packet.read_bytes) // 16:
+                raise MalformedBinLogEvent("Invalid GTID interval count")
 
+            # MySQL sends ordered, disjoint half-open intervals. Append them
+            # directly to avoid repeatedly sorting and merging a fragmented set.
+            gtid = Gtid(None, sid=sid)
+            last_end = 0
+            for _ in range(n_intervals):
+                start = self.packet.read_int64()
+                end = self.packet.read_int64()
+                if not last_end < start < end:
+                    raise MalformedBinLogEvent("Invalid previous GTID interval")
+                gtid.intervals.append((start, end))
+                last_end = end
+            self._gtids.append(str(gtid))
+
+        if self.packet.read_bytes != event_size:
+            raise MalformedBinLogEvent("Trailing data in previous GTIDs event")
         self._previous_gtids = ",".join(self._gtids)
 
     def _dump(self):
