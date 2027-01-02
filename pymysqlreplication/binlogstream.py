@@ -268,7 +268,16 @@ class BinLogStreamReader(object):
         self.__allowed_events_in_packet = frozenset(
             [FormatDescriptionEvent, TableMapEvent, RotateEvent]
         ).union(self.__allowed_events)
-        if auto_position and not is_mariadb:
+        self._mariadb_gtids = None
+        if is_mariadb and auto_position is not None:
+            # MariaDB stores one position per domain, even across server changes.
+            self._mariadb_gtids = {
+                gtid.split("-", 1)[0]: gtid for gtid in auto_position.split(",") if gtid
+            }
+            self.__allowed_events_in_packet = self.__allowed_events_in_packet.union(
+                [MariadbGtidEvent, XidEvent, QueryEvent]
+            )
+        elif auto_position:
             # GTID bookkeeping (see _track_executed_gtid) needs these events
             # even when the caller filtered them out.
             self.__allowed_events_in_packet = self.__allowed_events_in_packet.union(
@@ -553,17 +562,13 @@ class BinLogStreamReader(object):
         cur.close()
 
         # https://mariadb.com/kb/en/com_binlog_dump/
-        header_size = (
-            4
-            + 2  # binlog pos
-            + 4  # binlog flags
-            + 4  # slave server_id,  # requested binlog file name , set it to empty
-        )
-
-        prelude = struct.pack("<i", header_size) + bytes(bytearray([COM_BINLOG_DUMP]))
-
-        # binlog pos
-        prelude += struct.pack("<i", 4)
+        # GTID starts use @slave_connect_state regardless of the last rotate.
+        filename = b""
+        position = 4
+        if self.auto_position is None and self.log_file:
+            filename = self.log_file.encode()
+            if self.__resume_stream and self.log_pos is not None:
+                position = self.log_pos
 
         flags = 0
 
@@ -574,16 +579,10 @@ class BinLogStreamReader(object):
         if not self.__blocking:
             flags |= 0x01  # BINLOG_DUMP_NON_BLOCK
 
-        # binlog flags
-        prelude += struct.pack("<H", flags)
-
-        # server id (4 bytes)
-        prelude += struct.pack("<I", self.__server_id)
-
-        # empty_binlog_name (4 bytes)
-        prelude += b"\0\0\0\0"
-
-        return prelude
+        payload = struct.pack(
+            "<BIHI", COM_BINLOG_DUMP, position, flags, self.__server_id
+        ) + filename
+        return struct.pack("<I", len(payload)) + payload
 
     def __check_optional_meta_data(self):
         cur = self._ctl_connection.cursor()
@@ -624,9 +623,17 @@ class BinLogStreamReader(object):
         inside BEGIN / XA START do not end the group. A connection lost in the
         middle of a group replays that group.
         """
-        if not self.auto_position or self.is_mariadb or event is None:
+        if self.is_mariadb:
+            if self._mariadb_gtids is None:
+                return
+            if isinstance(event, MariadbGtidEvent):
+                # GTID replaces BEGIN unless FL_STANDALONE is set (e.g. DDL).
+                self._pending_gtid = event.gtid
+                self._pending_in_txn = not (event.flags & 0x01)
+                return
+        elif not self.auto_position or event is None:
             return
-        if isinstance(event, GtidEvent):
+        elif isinstance(event, GtidEvent):
             self._pending_gtid = event.gtid
             self._pending_in_txn = False
             return
@@ -652,9 +659,13 @@ class BinLogStreamReader(object):
         else:
             done = False
         if done:
-            if self._executed_gtids is None:
-                self._executed_gtids = GtidSet(self.auto_position)
-            self._executed_gtids.merge_gtid(Gtid(self._pending_gtid))
+            if self.is_mariadb:
+                domain = self._pending_gtid.split("-", 1)[0]
+                self._mariadb_gtids[domain] = self._pending_gtid
+            else:
+                if self._executed_gtids is None:
+                    self._executed_gtids = GtidSet(self.auto_position)
+                self._executed_gtids.merge_gtid(Gtid(self._pending_gtid))
             self._pending_gtid = None
             self._pending_in_txn = False
 
@@ -664,7 +675,9 @@ class BinLogStreamReader(object):
         already delivered)."""
         self._pending_gtid = None
         self._pending_in_txn = False
-        if self._executed_gtids is not None:
+        if self._mariadb_gtids is not None:
+            self.auto_position = ",".join(self._mariadb_gtids.values())
+        elif self._executed_gtids is not None:
             self.auto_position = ",".join(str(g) for g in self._executed_gtids.gtids)
 
     def fetchone(self):
