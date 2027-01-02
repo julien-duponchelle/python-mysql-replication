@@ -1,7 +1,7 @@
 from pymysqlreplication import constants, event, row_event
 from pymysqlreplication.json_binary import parse_json, JsonDiff, JsonDiffOperation
-from pymysqlreplication.transaction_payload import TransactionPayloadEvent
 from pymysqlreplication.util.bytes import *
+from pymysqlreplication.transaction_payload import TransactionPayloadEvent
 from pymysqlreplication.constants import BINLOG
 
 # Constants from PyMYSQL source code
