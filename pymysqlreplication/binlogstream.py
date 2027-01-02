@@ -2,7 +2,9 @@ import re
 import struct
 from packaging.version import Version
 
+from .exceptions import MalformedBinLogEvent
 from .logger import logger
+from .transaction_payload import TransactionPayloadEvent
 
 import pymysql
 from pymysql.constants.COMMAND import COM_BINLOG_DUMP, COM_REGISTER_SLAVE
@@ -266,7 +268,7 @@ class BinLogStreamReader(object):
         # We can't filter on packet level TABLE_MAP and rotate event because
         # we need them for handling other operations
         self.__allowed_events_in_packet = frozenset(
-            [FormatDescriptionEvent, TableMapEvent, RotateEvent]
+            [FormatDescriptionEvent, TableMapEvent, RotateEvent, TransactionPayloadEvent]
         ).union(self.__allowed_events)
         if auto_position and not is_mariadb:
             # GTID bookkeeping (see _track_executed_gtid) needs these events
@@ -278,6 +280,8 @@ class BinLogStreamReader(object):
         self.__server_id = server_id
         self.__use_checksum = False
         self.__post_header_lengths = None
+
+        self._payload = None
 
         # Store table meta information
         self.table_map = {}
@@ -312,6 +316,7 @@ class BinLogStreamReader(object):
         self.dbms = None
 
     def close(self):
+        self._payload = None
         if self.__connected_stream:
             self._stream_connection.close()
             self.__connected_stream = False
@@ -672,57 +677,55 @@ class BinLogStreamReader(object):
             if self.end_log_pos and self.is_past_end_log_pos:
                 return None
 
-            if not self.__connected_stream:
-                self.__connect_to_stream()
-
-            if not self.__connected_ctl:
-                self.__connect_to_ctl()
+            if self._payload is None:
+                pkt = self._read_packet()
+                if pkt is None:
+                    return None
+            else:
+                pkt, last = self._payload.next_packet()
 
             try:
-                if PYMYSQL_VERSION_LT_06:
-                    pkt = self._stream_connection.read_packet()
-                else:
-                    pkt = self._stream_connection._read_packet()
-            except pymysql.OperationalError as error:
-                code, message = error.args
-                if code in MYSQL_EXPECTED_ERROR_CODES:
-                    self._stream_connection.close()
-                    self.__connected_stream = False
-                    self._refresh_auto_position()
-                    logger.warning(
-                        """
-                          A pymysql.OperationalError error occurred, Re-request the connection.
-                        """,
-                    )
-                    continue
+                binlog_event = BinLogPacketWrapper(
+                    pkt,
+                    self.table_map,
+                    self._ctl_connection,
+                    self.mysql_version,
+                    self.__use_checksum and self._payload is None,
+                    self.__allowed_events_in_packet,
+                    self.__only_tables,
+                    self.__ignored_tables,
+                    self.__only_schemas,
+                    self.__ignored_schemas,
+                    self.__freeze_schema,
+                    self.__ignore_decode_errors,
+                    self.__verify_checksum,
+                    self.__optional_meta_data,
+                    self.__enable_logging,
+                    self.__use_column_name_cache,
+                    self.__post_header_lengths,
+                )
+            except Exception as error:
+                # The socket has consumed the entire outer packet. Continuing
+                # on it after a decode error would skip the transaction.
+                if self._payload is not None:
+                    self.close()
+                    if isinstance(error, (AssertionError, IndexError, struct.error)):
+                        raise MalformedBinLogEvent("Invalid inner event data") from error
+                elif isinstance(error, (MalformedBinLogEvent, ImportError)):
+                    self.close()
                 raise
 
-            if pkt.is_eof_packet():
-                self.close()
-                return None
-
-            if not pkt.is_ok_packet():
+            if isinstance(binlog_event.event, TransactionPayloadEvent):
+                self._payload = binlog_event.event
                 continue
 
-            binlog_event = BinLogPacketWrapper(
-                pkt,
-                self.table_map,
-                self._ctl_connection,
-                self.mysql_version,
-                self.__use_checksum,
-                self.__allowed_events_in_packet,
-                self.__only_tables,
-                self.__ignored_tables,
-                self.__only_schemas,
-                self.__ignored_schemas,
-                self.__freeze_schema,
-                self.__ignore_decode_errors,
-                self.__verify_checksum,
-                self.__optional_meta_data,
-                self.__enable_logging,
-                self.__use_column_name_cache,
-                self.__post_header_lengths,
-            )
+            if self._payload is not None:
+                # Inner offsets are not resumable file positions.
+                binlog_event.log_pos = (
+                    self._payload.packet.log_pos if last else self.log_pos
+                )
+                if last:
+                    self._payload = None
 
             self._track_executed_gtid(binlog_event.event)
 
@@ -743,7 +746,7 @@ class BinLogStreamReader(object):
             elif binlog_event.log_pos:
                 self.log_pos = binlog_event.log_pos
 
-            if self.end_log_pos and self.log_pos >= self.end_log_pos:
+            if self.end_log_pos and self.log_pos and self.log_pos >= self.end_log_pos:
                 # We're currently at, or past, the specified end log position.
                 self.is_past_end_log_pos = True
 
@@ -800,6 +803,40 @@ class BinLogStreamReader(object):
                 continue
 
             return binlog_event.event
+
+    def _read_packet(self):
+        while True:
+            if not self.__connected_stream:
+                self.__connect_to_stream()
+
+            if not self.__connected_ctl:
+                self.__connect_to_ctl()
+
+            try:
+                if PYMYSQL_VERSION_LT_06:
+                    pkt = self._stream_connection.read_packet()
+                else:
+                    pkt = self._stream_connection._read_packet()
+            except pymysql.OperationalError as error:
+                code, message = error.args
+                if code in MYSQL_EXPECTED_ERROR_CODES:
+                    self._stream_connection.close()
+                    self.__connected_stream = False
+                    self._refresh_auto_position()
+                    logger.warning(
+                        """
+                          A pymysql.OperationalError error occurred, Re-request the connection.
+                        """,
+                    )
+                    continue
+                raise
+
+            if pkt.is_eof_packet():
+                self.close()
+                return None
+
+            if pkt.is_ok_packet():
+                return pkt
 
     def _allowed_event_list(
         self, only_events, ignored_events, filter_non_implemented_events

@@ -120,6 +120,25 @@ In your MySQL server configuration file you need to enable replication:
 
 reference: https://dev.mysql.com/doc/refman/8.0/en/replication-options-binary-log.html
 
+## Compressed transactions
+
+With [MySQL 8.0.20+ transaction compression](https://dev.mysql.com/doc/refman/8.4/en/binary-log-transaction-compression.html)
+(`binlog_transaction_compression=ON`), the reader returns the individual
+events in order. Existing event and table filters still apply. Python 3.14+
+uses `compression.zstd` when available. On earlier Python versions, PyPy,
+or builds without that module, install the optional decoder:
+
+    pip install 'mysql-replication[zstd]'
+
+Without a decoder, reading a Zstandard transaction raises `ImportError`.
+The reader buffers one decompressed transaction at a time and rejects
+payloads larger than 256 MiB after decompression.
+
+Save `stream.log_pos` for file-based resume. It advances to the end of the
+payload only after processing its last event, including filtered events.
+Stopping partway through can replay earlier events from the transaction.
+An `end_log_pos` inside a payload takes effect after the entire group.
+
 # Examples
 
 All examples are available in the [examples directory](https://github.com/noplay/python-mysql-replication/tree/main/examples)

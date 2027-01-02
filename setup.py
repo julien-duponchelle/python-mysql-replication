@@ -54,6 +54,7 @@ setup(
         "pymysqlreplication.util",
     ],
     cmdclass={"test": TestCommand},
+    extras_require={"zstd": ["pyzstd>=0.15.9"]},
     install_requires=[
         "packaging",
         "pymysql>=1.1.0",
