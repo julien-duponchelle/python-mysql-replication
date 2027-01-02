@@ -1,7 +1,10 @@
+import zlib
+
 from pymysqlreplication import constants, event, row_event
 from pymysqlreplication.json_binary import parse_json, JsonDiff, JsonDiffOperation
 from pymysqlreplication.util.bytes import *
 from pymysqlreplication.constants import BINLOG
+from pymysqlreplication.exceptions import BinLogChecksumError
 
 # Constants from PyMYSQL source code
 NULL_COLUMN = 251
@@ -13,6 +16,21 @@ UNSIGNED_CHAR_LENGTH = 1
 UNSIGNED_SHORT_LENGTH = 2
 UNSIGNED_INT24_LENGTH = 3
 UNSIGNED_INT64_LENGTH = 8
+
+
+def verify_packet_checksum(packet):
+    """Check the whole event without consuming the packet or trusting its size."""
+    data = memoryview(packet.get_all_data())[1:]  # Skip the OK byte.
+    if len(data) < 19 + 4:
+        raise BinLogChecksumError("Incomplete event header or CRC32 footer")
+    event_size = struct.unpack_from("<I", data, 9)[0]
+    if event_size != len(data):
+        raise BinLogChecksumError(
+            f"Cannot verify CRC32 for event type {data[4]}: "
+            f"expected {event_size} bytes, received {len(data)}"
+        )
+    if zlib.crc32(data[:-4]) != int.from_bytes(data[-4:], "little"):
+        raise BinLogChecksumError(f"CRC32 mismatch for event type {data[4]}")
 
 
 class BinLogPacketWrapper(object):

@@ -287,6 +287,46 @@ Output will be:
     Read bytes: 8
     Transaction ID: 14099
 
+## Strict CRC32 verification
+
+With server checksums enabled, `verify_checksum="strict"` checks each event
+before decoding or filtering it, including events excluded by `only_events`.
+A missing or mismatched CRC32 raises `BinLogChecksumError` before the reader
+updates its position, GTIDs or table mappings for that event. This also applies
+to Rotate events. If the server disables checksums, verification is skipped.
+The default (`False`) skips verification and `True` logs checksum mismatches
+on decoded events and continues.
+
+```python
+from pymysqlreplication import BinLogStreamReader
+from pymysqlreplication.exceptions import BinLogChecksumError
+
+stream = BinLogStreamReader(
+    connection_settings=mysql_settings,
+    server_id=100,
+    verify_checksum="strict",
+    resume_stream=True,
+    log_file=committed_file,
+    log_pos=committed_pos,
+)
+try:
+    for event in stream:
+        process(event)
+except BinLogChecksumError:
+    discard_uncommitted_changes()
+    raise
+finally:
+    stream.close()
+```
+
+The failed reader keeps raising on subsequent reads, even after `close()`.
+After resolving the checksum failure, create a **new reader** using the file
+and position saved after the last transaction your application durably
+committed. For MySQL GTID replication, pass that committed GTID set as
+`auto_position` instead of the file and position. The failed reader's
+`log_pos` may be inside a transaction. Replay the entire uncommitted
+transaction and handle any repeated events idempotently.
+
 # Tests
 
 When it's possible we have a unit test.

@@ -13,6 +13,10 @@ class MalformedBinLogEvent(Exception):
         Exception.__init__(self, message)
 
 
+class BinLogChecksumError(MalformedBinLogEvent):
+    """A binlog event failed strict CRC32 verification."""
+
+
 class StatusVariableMismatch(Exception):
     def __init__(self):
         Exception.__init__(
