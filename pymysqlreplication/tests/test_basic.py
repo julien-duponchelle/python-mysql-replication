@@ -144,10 +144,18 @@ class TestBasicBinLogStreamReader(base.PyMySQLReplicationTestCase):
         self.assertIsInstance(event, QueryEvent)
         self.assertEqual(event.query, query)
 
-        self.conn_control.kill(self.stream._stream_connection.thread_id())
-        for i in range(0, 10000):
-            event = self.stream.fetchone()
-            self.assertIsNotNone(event)
+        original_id = self.stream._stream_connection.thread_id()
+        self.conn_control.kill(original_id)
+        try:
+            for i in range(0, 10000):
+                event = self.stream.fetchone()
+                self.assertIsNotNone(event)
+        finally:
+            # MariaDB can keep a blocking dump alive after the socket closes,
+            # preventing RESET MASTER in the next test. Stop only our new reader.
+            reader = self.stream._stream_connection
+            if self.isMariaDB() and reader.open and reader.thread_id() != original_id:
+                self.conn_control.kill(reader.thread_id())
 
     def test_filtering_only_events(self):
         self.stream.close()
@@ -780,10 +788,7 @@ class TestBasicBinLogStreamReader(base.PyMySQLReplicationTestCase):
         self.assertIsInstance(event, FormatDescriptionEvent)
         self.assertIsInstance(event.binlog_version, tuple)
         self.assertIsInstance(event.mysql_version_str, str)
-        self.assertTrue(
-            event.mysql_version_str.startswith("5.")
-            or event.mysql_version_str.startswith("8.")
-        )  # Example check
+        self.assertEqual(event.mysql_version_str.split("-")[0], self.getMySQLVersion())
         self.assertIsInstance(event.common_header_len, int)
         self.assertIsInstance(event.post_header_len, tuple)
         self.assertIsInstance(event.mysql_version, tuple)

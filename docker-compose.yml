@@ -20,6 +20,37 @@ x-mariadb: &mariadb
     --default-authentication-plugin=mysql_native_password
     --binlog-format=row
 
+x-mariadb-volumes: &mariadb-volumes
+  - type: bind
+    source: ./.mariadb
+    target: /opt/key_file
+  - type: bind
+    source: ./.mariadb/my.cnf
+    target: /etc/mysql/my.cnf
+
+# Select one LTS service by name. Use a random loopback port so the
+# default test databases and other LTS jobs can run alongside it.
+x-mysql-lts: &mysql-lts
+  <<: *mysql
+  profiles: [lts]
+  ports: ["127.0.0.1::3306"]
+  healthcheck:
+    test: ["CMD", "mysql", "-h127.0.0.1", "-uroot", "-e", "SELECT 1"]
+    interval: 2s
+    timeout: 5s
+    retries: 45
+
+x-mariadb-lts: &mariadb-lts
+  <<: *mariadb
+  profiles: [lts]
+  ports: ["127.0.0.1::3306"]
+  volumes: *mariadb-volumes
+  healthcheck:
+    test: ["CMD", "healthcheck.sh", "--connect", "--innodb_initialized"]
+    interval: 2s
+    timeout: 5s
+    retries: 45
+
 services:
   percona-5.7:
     <<: *mysql
@@ -44,10 +75,28 @@ services:
     image: mariadb:10.6
     ports:
       - "3308:3306"
-    volumes:
-      - type: bind
-        source: ./.mariadb
-        target: /opt/key_file
-      - type: bind
-        source: ./.mariadb/my.cnf
-        target: /etc/mysql/my.cnf
+    volumes: *mariadb-volumes
+
+  mysql-8.4:
+    <<: *mysql-lts
+    image: mysql:8.4
+
+  mysql-9.7:
+    <<: *mysql-lts
+    image: mysql:9.7
+
+  mariadb-10.11:
+    <<: *mariadb-lts
+    image: mariadb:10.11
+
+  mariadb-11.4:
+    <<: *mariadb-lts
+    image: mariadb:11.4
+
+  mariadb-11.8:
+    <<: *mariadb-lts
+    image: mariadb:11.8
+
+  mariadb-12.3:
+    <<: *mariadb-lts
+    image: mariadb:12.3

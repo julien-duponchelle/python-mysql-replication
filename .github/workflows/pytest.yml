@@ -26,7 +26,7 @@ jobs:
         uses: actions/checkout@v4
 
       - name: Setup Python
-        uses: actions/setup-python@v4
+        uses: actions/setup-python@v6
         with:
           python-version: ${{ matrix.python }}
 
@@ -62,3 +62,41 @@ jobs:
       - name: Run tests for mariadb-10
         working-directory: pymysqlreplication/tests
         run: pytest -k "$PYTEST_SKIP_OPTION" --db=mariadb-10
+
+  lts:
+    name: CPython 3.14 / ${{ matrix.database }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    strategy:
+      fail-fast: false
+      matrix:
+        database:
+          - mysql-8.4
+          - mysql-9.7
+          - mariadb-10.11
+          - mariadb-11.4
+          - mariadb-11.8
+          - mariadb-12.3
+    env:
+      DATABASE: ${{ matrix.database }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.14'
+      - run: python -m pip install . pytest
+      - name: Start database and run tests
+        run: |
+          docker compose up -d --wait --wait-timeout 100 "$DATABASE"
+          address=$(docker compose port "$DATABASE" 3306)
+          port=${address##*:}
+          test -n "$port"
+          # Reuse the existing connection profiles on the selected container's port.
+          case "$DATABASE" in
+            mysql-*)   export MYSQL_8_0_PORT="$port"; db=mysql-8 ;;
+            mariadb-*) export MARIADB_10_6_PORT="$port"; db=mariadb-10 ;;
+          esac
+          python -m pytest -v pymysqlreplication/tests -k "$PYTEST_SKIP_OPTION" --db="$db"
+      - name: Show database logs on failure
+        if: failure()
+        run: docker compose logs "$DATABASE"
