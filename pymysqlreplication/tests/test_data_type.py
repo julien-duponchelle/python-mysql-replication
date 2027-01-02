@@ -793,10 +793,11 @@ class TestDataType(base.PyMySQLReplicationTestCase):
             JSON_OBJECT('created_at', created_at, 'updated_at', updated_at)
         )"""
         event = self.create_and_insert_value(create_query, insert_query)
-        if not event.table_map[event.table_id].column_name_flag:
-            self.skipTest("binlog_row_metadata=FULL is not supported")
+        # MySQL 5.7 omits column names. json_data is the third column.
+        has_names = event.table_map[event.table_id].column_name_flag
+        json_column = "json_data" if has_names else "UNKNOWN_COL2"
         self.assertEqual(
-            event.rows[0]["values"]["json_data"],
+            event.rows[0]["values"][json_column],
             {
                 b"created_at": datetime.datetime(2023, 9, 24, 18, 54, 12),
                 b"updated_at": datetime.datetime(2023, 9, 24, 18, 54, 12, 345678),
