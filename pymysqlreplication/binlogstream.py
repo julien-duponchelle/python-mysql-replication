@@ -31,9 +31,9 @@ from .event import (
     UserVarEvent,
     PreviousGtidsEvent,
 )
-from .exceptions import BinLogNotEnabled
+from .exceptions import BinLogChecksumError, BinLogNotEnabled
 from .gtid import Gtid, GtidSet
-from .packet import BinLogPacketWrapper
+from .packet import BinLogPacketWrapper, verify_packet_checksum
 from .row_event import (
     UpdateRowsEvent,
     WriteRowsEvent,
@@ -231,7 +231,9 @@ class BinLogStreamReader(object):
                     used with 'is_mariadb'
             ignore_decode_errors: If true, any decode errors encountered
                                   when reading column data will be ignored.
-            verify_checksum: If true, verify events read from the binary log by examining checksums.
+            verify_checksum: True logs CRC32 failures on decoded events. "strict"
+                             raises BinLogChecksumError before filtering or decoding
+                             and prevents further reads. Requires server checksums.
             enable_logging: When set to True, logs various details helpful for debugging and monitoring
                             When set to False, logging is disabled to enhance performance.
             use_column_name_cache: If true, enables caching of column names from INFORMATION_SCHEMA
@@ -259,6 +261,7 @@ class BinLogStreamReader(object):
         )
         self.__ignore_decode_errors = ignore_decode_errors
         self.__verify_checksum = verify_checksum
+        self.__checksum_error = None
         self.__optional_meta_data = False
         self.__enable_logging = enable_logging
         self.__use_column_name_cache = use_column_name_cache
@@ -668,6 +671,9 @@ class BinLogStreamReader(object):
             self.auto_position = ",".join(str(g) for g in self._executed_gtids.gtids)
 
     def fetchone(self):
+        if self.__checksum_error is not None:
+            raise BinLogChecksumError(self.__checksum_error)
+
         while True:
             if self.end_log_pos and self.is_past_end_log_pos:
                 return None
@@ -704,6 +710,16 @@ class BinLogStreamReader(object):
             if not pkt.is_ok_packet():
                 continue
 
+            strict = self.__use_checksum and self.__verify_checksum == "strict"
+            if strict:
+                try:
+                    verify_packet_checksum(pkt)
+                except BinLogChecksumError as error:
+                    # The connection already consumed this packet. Reusing it
+                    # would silently skip the failed event.
+                    self.__checksum_error = str(error)
+                    raise
+
             binlog_event = BinLogPacketWrapper(
                 pkt,
                 self.table_map,
@@ -717,12 +733,15 @@ class BinLogStreamReader(object):
                 self.__ignored_schemas,
                 self.__freeze_schema,
                 self.__ignore_decode_errors,
-                self.__verify_checksum,
+                False if strict else self.__verify_checksum,
                 self.__optional_meta_data,
                 self.__enable_logging,
                 self.__use_column_name_cache,
                 self.__post_header_lengths,
             )
+
+            if strict and binlog_event.event is not None:
+                binlog_event.event._is_event_valid = True
 
             self._track_executed_gtid(binlog_event.event)
 
