@@ -2145,6 +2145,29 @@ class TestJsonPartialUpdate(base.PyMySQLReplicationTestCase):
         if not self.isMariaDB():
             self.execute("SET SESSION binlog_row_value_options = 'PARTIAL_JSON';")
 
+    def test_multiple_diffs_in_one_column(self):
+        self.execute("CREATE TABLE test_diffs (id INT PRIMARY KEY, doc JSON)")
+        self.execute(
+            """INSERT INTO test_diffs VALUES
+            (1, '{"a":"a long original string", "b":"another long string",
+                  "padding":"unchanged content to keep the diff smaller"}')"""
+        )
+        self.execute(
+            "UPDATE test_diffs SET doc = JSON_SET(doc, '$.b', 42, '$.a', 'new')"
+        )
+        self.execute("COMMIT")
+        event = self.stream.fetchone()
+        self.assertIsInstance(event, PartialUpdateRowsEvent)
+        # MINIMAL row metadata can omit column names.
+        _, diffs = event.rows[0]["after_values"].values()
+        self.assertEqual(
+            [(d.op, d.path, d.value) for d in diffs],
+            [
+                (JsonDiffOperation.Replace, b"$.b", 42),
+                (JsonDiffOperation.Replace, b"$.a", b"new"),
+            ],
+        )
+
     def test_json_partial_update(self):
         create_query = "CREATE TABLE test_json_v2 (id INT, c JSON,PRIMARY KEY (id)) ;"
         column_add_query = "ALTER TABLE test_json_v2 ADD COLUMN d JSON DEFAULT NULL, ADD COLUMN e JSON DEFAULT NULL;"
