@@ -287,6 +287,21 @@ Output will be:
     Read bytes: 8
     Transaction ID: 14099
 
+## Partial JSON updates
+
+When MySQL logs a partial JSON update, the column in
+`PartialUpdateRowsEvent.rows[i]["after_values"]` contains a single `JsonDiff`
+for one operation or a list of `JsonDiff` objects for multiple operations.
+Apply them in order, even when a path appears more than once. Each diff has
+an `op` (Replace, Insert, or Remove), a byte string `path`, and a decoded
+`value`. Check `op` to distinguish Remove from setting a JSON value to null.
+Both have `value=None`.
+
+An unchanged column with an empty diff and a SQL NULL both produce `None`.
+Their entries in `after_none_sources` are `NONE_SOURCE.JSON_PARTIAL_UPDATE`
+and `NONE_SOURCE.NULL`, respectively. Full JSON documents retain their
+usual decoded values.
+
 # Tests
 
 When it's possible we have a unit test.

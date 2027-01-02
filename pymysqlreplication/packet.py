@@ -1,5 +1,5 @@
 from pymysqlreplication import constants, event, row_event
-from pymysqlreplication.json_binary import parse_json, JsonDiff, JsonDiffOperation
+from pymysqlreplication.json_binary import parse_json, parse_json_diffs
 from pymysqlreplication.util.bytes import *
 from pymysqlreplication.constants import BINLOG
 
@@ -352,27 +352,14 @@ class BinLogPacketWrapper(object):
         """
         length = self.read_uint_by_size(size)
         if length == 0:
-            # handle NULL value
+            # An empty partial update leaves the column unchanged.
             return None
         data = self.read(length)
         if is_partial:
-            operation_number = data[0]
-            json_operation = JsonDiffOperation.by_index(operation_number)
-            data = data[1:]
-            path_length, _, n = length_encoded_int(data)
-            data = data[n:]
-
-            path = data[:path_length]
-            data = data[path_length:]
-
-            value_length, _, n = length_encoded_int(data)
-            if json_operation == JsonDiffOperation.Remove:
-                return JsonDiff(json_operation, path)
-
-            data = data[n:]
-            data = data[:value_length]
-            data = parse_json(data[0], data[1:])
-            return JsonDiff(json_operation, path, data)
+            if len(data) != length:
+                raise ValueError("Truncated JSON diff vector")
+            diffs = parse_json_diffs(data)
+            return diffs[0] if len(diffs) == 1 else diffs
         return parse_json(data[0], data[1:])
 
     def read_string(self):

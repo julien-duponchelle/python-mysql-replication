@@ -181,11 +181,43 @@ class JsonDiffOperation(Enum):
 
 
 class JsonDiff:
-    # JsonDiffOperation Remove Operation Does not have Value
+    """One partial JSON update. Remove has no value on the wire."""
     def __init__(self, op: JsonDiffOperation, path: bytes, value=None):
         self.op = op
         self.path = path
         self.value = value
 
-    def __str__(self):
-        return f"JsonDiff(op :{self.op} path :{self.path.decode()} value :{self.value.decode() if self.value else ''})"
+    def __repr__(self):
+        return f"JsonDiff(op={self.op}, path={self.path!r}, value={self.value!r})"
+
+
+def _read_diff_field(data, offset):
+    # A length-encoded integer occupies at most nine bytes. Avoid copying
+    # the remaining vector for every path and value.
+    prefix = data[offset : offset + 9]
+    if not prefix or prefix[0] in (0xFB, 0xFF):
+        raise ValueError("Invalid JSON diff length")
+    try:
+        length, _, size = length_encoded_int(prefix)
+    except (IndexError, struct.error) as exc:
+        raise ValueError("Truncated JSON diff length") from exc
+    start = offset + size
+    end = start + length
+    if not length or end > len(data):
+        raise ValueError("Invalid JSON diff field size")
+    return data[start:end], end
+
+
+def parse_json_diffs(data: bytes):
+    """Decode all operations in one column, preserving order and repeated paths."""
+    diffs = []
+    offset = 0
+    while offset < len(data):
+        op = JsonDiffOperation.by_index(data[offset])
+        path, offset = _read_diff_field(data, offset + 1)
+        value = None
+        if op != JsonDiffOperation.Remove:
+            encoded, offset = _read_diff_field(data, offset)
+            value = parse_json(encoded[0], encoded[1:])
+        diffs.append(JsonDiff(op, path, value))
+    return diffs
